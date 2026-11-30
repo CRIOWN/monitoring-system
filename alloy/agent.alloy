@@ -1,0 +1,136 @@
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
+discovery.docker "containers" {
+  host                = "http://docker-socket-proxy:2375"
+  refresh_interval    = "15s"
+  match_first_network = true
+}
+
+// 按 MONITORING_EXTRA_CONTAINERS 向 Docker 要容器（name 为部分匹配）。
+// 不用 relabel 拼 ^$：Alloy 会再锚一次，Windows .env 的 \r 也会导致名单永远匹配失败。
+discovery.docker "extra_named" {
+  host                = "http://docker-socket-proxy:2375"
+  refresh_interval    = "15s"
+  match_first_network = true
+
+  filter {
+    name   = "name"
+    values = split(trim_space(replace(sys.env("MONITORING_EXTRA_CONTAINERS"), "\r", "")), "|")
+  }
+}
+
+discovery.relabel "labeled_only" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_monitoring_logs"]
+    regex         = "true"
+    action        = "keep"
+  }
+}
+
+discovery.relabel "named_only" {
+  targets = discovery.docker.extra_named.targets
+
+  // 已有 monitoring.logs=true 的走 labeled_only，避免同一容器推两次
+  rule {
+    source_labels = ["__meta_docker_container_label_monitoring_logs"]
+    regex         = "true"
+    action        = "drop"
+  }
+
+  // Docker 的 name 过滤是子串匹配；这里再按完整容器名收紧。不要自己写 ^$，relabel 会自动锚定。
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(" + trim_space(replace(sys.env("MONITORING_EXTRA_CONTAINERS"), "\r", "")) + ")"
+    action        = "keep"
+  }
+}
+
+discovery.relabel "logs" {
+  targets = concat(discovery.relabel.labeled_only.output, discovery.relabel.named_only.output)
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+    replacement   = "$1"
+  }
+
+  rule {
+    target_label = "compose_project"
+    replacement  = "standalone"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "(.+)"
+    target_label  = "compose_project"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "service"
+    replacement   = "$1"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "(.+)"
+    target_label  = "service"
+  }
+
+  // Grafana Drilldown / Logs 主要认 service_name
+  rule {
+    source_labels = ["service"]
+    regex         = "(.+)"
+    target_label  = "service_name"
+  }
+
+  rule {
+    target_label = "project"
+    replacement  = sys.env("MONITORING_PROJECT")
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "(.+)"
+    target_label  = "project"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_monitoring_project"]
+    regex         = "(.+)"
+    target_label  = "project"
+  }
+
+  rule {
+    target_label = "environment"
+    replacement  = sys.env("MONITORING_ENVIRONMENT")
+  }
+
+  rule {
+    target_label = "host"
+    replacement  = sys.env("MONITORING_HOST")
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "http://docker-socket-proxy:2375"
+  targets    = discovery.relabel.logs.output
+  labels     = { job = "docker" }
+  // Alloy 用 HTTP 连 Socket Proxy 时，会把 Docker Client.Timeout 设成这个值。
+  // 默认 60s 会掐断 logs?follow=1 长连接，出现 Client.Timeout / written=0。
+  refresh_interval = "24h"
+  forward_to       = [loki.write.central.receiver]
+}
+
+loki.write "central" {
+  endpoint {
+    url = sys.env("LOKI_URL")
+  }
+}

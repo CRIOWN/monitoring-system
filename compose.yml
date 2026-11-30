@@ -1,0 +1,211 @@
+name: monitoring-system
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-20m}
+    max-file: ${LOG_MAX_FILE:-5}
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  logging: *default-logging
+  networks:
+    - monitoring
+
+services:
+  docker-socket-proxy:
+    <<: *service-defaults
+    image: ${DOCKER_SOCKET_PROXY_IMAGE:-ghcr.io/tecnativa/docker-socket-proxy:v0.4.2@sha256:1f3a6f303320723d199d2316a3e82b2e2685d86c275d5e3deeaf182573b47476}
+    hostname: docker-socket-proxy
+    environment:
+      CONTAINERS: "1"
+      NETWORKS: "1"
+      INFO: "1"
+      PING: "1"
+      VERSION: "1"
+      POST: "0"
+      TZ: ${TZ:-Asia/Hong_Kong}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      monitoring.project: "monitoring-system"
+    networks:
+      - docker-api
+
+  loki:
+    <<: *service-defaults
+    image: ${LOKI_IMAGE:-grafana/loki:3.7.3}
+    container_name: loki
+    hostname: loki
+    user: "0"
+    command: ["-config.file=/etc/loki/loki.yml"]
+    environment:
+      TZ: ${TZ:-Asia/Hong_Kong}
+    ports:
+      - "${MONITORING_BIND_ADDRESS:?set MONITORING_BIND_ADDRESS in .env}:${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - ./loki/data:/loki
+    mem_limit: ${LOKI_MEM_LIMIT:-1g}
+    healthcheck:
+      test: ["CMD", "/usr/bin/loki", "-verify-config=true", "-config.file=/etc/loki/loki.yml"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+
+  prometheus:
+    <<: *service-defaults
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.12.0}
+    container_name: prometheus
+    hostname: prometheus
+    user: "0"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+    environment:
+      TZ: ${TZ:-Asia/Hong_Kong}
+    ports:
+      - "${MONITORING_BIND_ADDRESS:?set MONITORING_BIND_ADDRESS in .env}:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/agents.yml:/etc/prometheus/agents.yml:ro
+      - ./prometheus/data:/prometheus
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:-512m}
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready | grep -q 'Prometheus Server is Ready'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+
+  alloy:
+    <<: *service-defaults
+    image: ${ALLOY_IMAGE:-grafana/alloy:v1.18.0}
+    hostname: alloy-central
+    container_name: alloy
+    user: "0"
+    command:
+      - run
+      - /etc/alloy/central.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+    environment:
+      MONITORING_ENVIRONMENT: ${MONITORING_ENVIRONMENT:-prod}
+      MONITORING_HOST: ${MONITORING_HOST:-monitoring-server}
+      MONITORING_PROJECT: monitoring-system
+      # 未配置时用占位名，避免空正则误匹配全部容器
+      MONITORING_EXTRA_CONTAINERS: ${MONITORING_EXTRA_CONTAINERS:-__no_extra_containers__}
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+      TZ: ${TZ:-Asia/Hong_Kong}
+    volumes:
+      - ./alloy/central.alloy:/etc/alloy/central.alloy:ro
+      - ./alloy/data:/var/lib/alloy/data
+    mem_limit: ${ALLOY_MEM_LIMIT:-512m}
+    depends_on:
+      docker-socket-proxy:
+        condition: service_started
+      loki:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/bin/alloy", "validate", "/etc/alloy/central.alloy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+    networks:
+      - monitoring
+      - docker-api
+
+  log-canary-central:
+    image: ${BUSYBOX_IMAGE:-busybox:1.37.0}
+    hostname: log-canary-central
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do echo monitoring-log-pipeline-heartbeat; sleep 30; done"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+    logging: *default-logging
+    networks:
+      - canary
+
+  grafana:
+    <<: *service-defaults
+    image: ${GRAFANA_IMAGE:-grafana/grafana:13.1.0}
+    hostname: grafana
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://127.0.0.1:3000}
+      TZ: ${TZ:-Asia/Hong_Kong}
+      # Optional SMTP; configure credentials only in .env.
+      # 授权码只从 .env 读，不写进镜像和仓库。
+      GF_SMTP_ENABLED: ${GRAFANA_SMTP_ENABLED:-false}
+      GF_SMTP_HOST: ${GRAFANA_SMTP_HOST:-smtp.example.com:465}
+      GF_SMTP_USER: ${GRAFANA_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${GRAFANA_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${GRAFANA_SMTP_FROM_ADDRESS:-}
+      GF_SMTP_FROM_NAME: ${GRAFANA_SMTP_FROM_NAME:-Monitoring System}
+      GF_SMTP_SKIP_VERIFY: "false"
+      GF_SMTP_STARTTLS_POLICY: NoStartTLS
+    ports:
+      - "${MONITORING_BIND_ADDRESS:?set MONITORING_BIND_ADDRESS in .env}:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana/data:/var/lib/grafana
+    mem_limit: ${GRAFANA_MEM_LIMIT:-1024m}
+    depends_on:
+      loki:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+    extra_hosts:
+      # 让容器内 Grafana 能打到宿主机 uvicorn（agent 不进 compose）
+      - "host.docker.internal:host-gateway"
+
+networks:
+  monitoring:
+    name: monitoring-system-network
+  docker-api:
+    name: monitoring-system-docker-api
+    internal: true
+  canary:
+    name: monitoring-system-canary
+    internal: true

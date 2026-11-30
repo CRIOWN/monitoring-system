@@ -1,0 +1,16 @@
+# Grafana Unified Alerting 联系点：默认 webhook JSON 打到宿主机上的 log agent。
+# Grafana 跑在容器里，不要写 127.0.0.1；compose 已加 host.docker.internal。
+# 改端口或绑定地址时只改 url。WEBHOOK_TOKEN 非空时请在 UI 里给这个联系点加请求头 X-Webhook-Token。
+
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: log-agent-webhook
+    receivers:
+      - uid: log-agent-webhook
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://host.docker.internal:8088/api/alerts/grafana
+          httpMethod: POST

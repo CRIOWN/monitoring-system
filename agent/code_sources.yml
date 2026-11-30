@@ -1,0 +1,12 @@
+# 可选：服务名 → 本机 Java 模块根目录。
+# 打开代码取证时把 CODE_LOOKUP_ENABLED=true，并按实际仓库改下面的路径。
+# 路径相对本文件所在目录（agent/）。找不到文件时分析仍会继续，只是没有源码片段。
+
+context_lines: 20
+max_frames: 5
+max_chars: 8000
+
+services:
+  gateway-service: ../base-system/gateway-service
+  example-service: ../base-system/example-service
+  system-service: ../base-system/system-service

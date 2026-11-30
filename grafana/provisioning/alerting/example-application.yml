@@ -1,0 +1,128 @@
+# example-app 日志告警。只覆盖生产上的两个 Java 服务：
+#   example-service、example-service-worker（project=example-app, environment=prod）
+# logback 用 %-5level：严重错误打印为 "ERROR"，警告打印为 "WARN "，正文里不会出现单词 WARNING。
+# 没请求时可以连续 30 分钟没有日志，这里不用「无日志」判断宕机。
+# agent 不解析 LogQL，只认 webhook 的 labels 和 annotation text_contains。
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: example-v2-health
+    folder: example-alerts
+    interval: 30s
+    rules:
+      # 出现一条 ERROR 就 firing，不等待。评估间隔 30 秒，所以最迟大约半分钟能发出。
+      # 窗口用 2 分钟：这条错误在下一次评估时还在窗口里，不会卡在整点边界被漏掉。
+      - uid: example-error
+        title: example-app 出现 ERROR
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              editorMode: code
+              expr: 'sum by (service) (count_over_time({project="example-app", environment="prod", service=~"example-service-worker|example-service"} |= " ERROR " [2m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: instant
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - A
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: example-app 出现 ERROR，立刻发邮件并交给 log agent 取证
+          text_contains: ERROR
+        labels:
+          environment: prod
+          project: example-app
+          severity: error
+        isPaused: false
+        notification_settings:
+          receiver: log-agent-webhook
+
+      # 示例阈值，请按自己的日志量调整。
+      - uid: example-warn-burst
+        title: example-app 短时间 WARN 过多
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: loki
+            model:
+              editorMode: code
+              expr: 'sum by (service) (count_over_time({project="example-app", environment="prod", service=~"example-service-worker|example-service"} |= " WARN " [5m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: instant
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - A
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: example-app 五分钟内 WARN 超过 30 条，发邮件并交给 log agent 取证
+          text_contains: WARN
+        labels:
+          environment: prod
+          project: example-app
+          severity: warning
+        isPaused: false
+        notification_settings:
+          receiver: log-agent-webhook

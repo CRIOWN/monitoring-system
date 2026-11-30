@@ -1,0 +1,107 @@
+name: ${AGENT_COMPOSE_PROJECT_NAME:-monitoring-agent}
+
+services:
+  docker-socket-proxy:
+    image: ${DOCKER_SOCKET_PROXY_IMAGE:-ghcr.io/tecnativa/docker-socket-proxy:v0.4.2@sha256:1f3a6f303320723d199d2316a3e82b2e2685d86c275d5e3deeaf182573b47476}
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      NETWORKS: "1"
+      INFO: "1"
+      PING: "1"
+      VERSION: "1"
+      POST: "0"
+      TZ: ${TZ:-Asia/Hong_Kong}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+    logging:
+      driver: json-file
+      options:
+        max-size: ${LOG_MAX_SIZE:-20m}
+        max-file: ${LOG_MAX_FILE:-5}
+    networks:
+      - docker-api
+
+  alloy-agent:
+    image: ${ALLOY_IMAGE:-grafana/alloy:v1.18.0}
+    hostname: ${MONITORING_HOST:?set MONITORING_HOST in .env.agent}
+    user: "0"
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/agent.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+    environment:
+      MONITORING_ENVIRONMENT: ${MONITORING_ENVIRONMENT:?set MONITORING_ENVIRONMENT in .env.agent}
+      MONITORING_HOST: ${MONITORING_HOST:?set MONITORING_HOST in .env.agent}
+      MONITORING_PROJECT: ${MONITORING_PROJECT:-docker}
+      MONITORING_EXTRA_CONTAINERS: ${MONITORING_EXTRA_CONTAINERS:-__no_extra_containers__}
+      LOKI_URL: ${LOKI_URL:?set LOKI_URL in .env.agent}
+      TZ: ${TZ:-Asia/Hong_Kong}
+    volumes:
+      - ./alloy/agent.alloy:/etc/alloy/agent.alloy:ro
+      - alloy_agent_data:/var/lib/alloy/data
+    ports:
+      - "${ALLOY_BIND_ADDRESS:-0.0.0.0}:${ALLOY_PORT:-12345}:12345"
+    mem_limit: ${ALLOY_MEM_LIMIT:-512m}
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      docker-socket-proxy:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/bin/alloy", "validate", "/etc/alloy/agent.alloy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+    logging:
+      driver: json-file
+      options:
+        max-size: ${LOG_MAX_SIZE:-20m}
+        max-file: ${LOG_MAX_FILE:-5}
+    networks:
+      - docker-api
+      - egress
+
+  log-canary-agent:
+    image: ${BUSYBOX_IMAGE:-busybox:1.37.0}
+    hostname: ${MONITORING_HOST:?set MONITORING_HOST in .env.agent}-log-canary
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do echo monitoring-log-pipeline-heartbeat; sleep 30; done"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      monitoring.logs: "true"
+      monitoring.project: "monitoring-system"
+    logging:
+      driver: json-file
+      options:
+        max-size: ${LOG_MAX_SIZE:-20m}
+        max-file: ${LOG_MAX_FILE:-5}
+    networks:
+      - canary
+
+networks:
+  docker-api:
+    internal: true
+  egress:
+  canary:
+    internal: true
+
+volumes:
+  alloy_agent_data:

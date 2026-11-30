@@ -1,0 +1,103 @@
+{
+  "annotations": {"list": []},
+  "editable": false,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 20, "w": 24, "x": 0, "y": 0},
+      "id": 1,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "prettifyLogMessage": false,
+        "showCommonLabels": false,
+        "showLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        {
+          "datasource": {"type": "loki", "uid": "loki"},
+          "editorMode": "code",
+          "expr": "{job=\"docker\", environment=~\"$environment\", host=~\"$host\", project=~\"$project\", service=~\"$service\"} |= ${search:doublequote}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Container Logs",
+      "type": "logs"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["logs", "loki"],
+  "templating": {
+    "list": [
+      {
+        "current": {"text": ["All"], "value": ["$__all"]},
+        "datasource": {"type": "loki", "uid": "loki"},
+        "definition": "label_values({job=\"docker\"}, environment)",
+        "includeAll": true,
+        "allValue": ".+",
+        "label": "Environment",
+        "name": "environment",
+        "query": "label_values({job=\"docker\"}, environment)",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": {"text": ["All"], "value": ["$__all"]},
+        "datasource": {"type": "loki", "uid": "loki"},
+        "definition": "label_values({job=\"docker\", environment=~\"$environment\"}, host)",
+        "includeAll": true,
+        "allValue": ".+",
+        "label": "Host",
+        "name": "host",
+        "query": "label_values({job=\"docker\", environment=~\"$environment\"}, host)",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": {"text": ["All"], "value": ["$__all"]},
+        "datasource": {"type": "loki", "uid": "loki"},
+        "definition": "label_values({job=\"docker\", environment=~\"$environment\", host=~\"$host\"}, project)",
+        "includeAll": true,
+        "allValue": ".+",
+        "label": "Project",
+        "name": "project",
+        "query": "label_values({job=\"docker\", environment=~\"$environment\", host=~\"$host\"}, project)",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": {"text": ["All"], "value": ["$__all"]},
+        "datasource": {"type": "loki", "uid": "loki"},
+        "definition": "label_values({job=\"docker\", environment=~\"$environment\", host=~\"$host\", project=~\"$project\"}, service)",
+        "includeAll": true,
+        "allValue": ".+",
+        "label": "Service",
+        "name": "service",
+        "query": "label_values({job=\"docker\", environment=~\"$environment\", host=~\"$host\", project=~\"$project\"}, service)",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": {"text": "", "value": ""},
+        "label": "Search text",
+        "name": "search",
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Central Log Explorer",
+  "uid": "central-log-explorer",
+  "version": 1
+}

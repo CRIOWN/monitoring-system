@@ -1,0 +1,65 @@
+# 占位告警规则：prod 环境 5 分钟内 ERROR 条数 > 10 则 firing。
+# 数值都可改；加一种新故障 = 复制一条规则，改 LogQL / 阈值 / annotation text_contains。
+# agent 不解析这条表达式，只认 webhook 里的 labels 和 annotations。
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: loki-error-volume
+    folder: log-alerts
+    interval: 1m
+    rules:
+      - uid: too-many-errors-prod
+        title: Too many ERROR logs in prod
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: loki
+            model:
+              editorMode: code
+              expr: 'sum by (service) (count_over_time({environment="prod"} |= "ERROR" [5m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: instant
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 10
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - A
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: prod 窗口内 ERROR 过多，交给 log agent 取证分析
+          text_contains: ERROR
+        labels:
+          environment: prod
+        isPaused: false
+        notification_settings:
+          receiver: log-agent-webhook
