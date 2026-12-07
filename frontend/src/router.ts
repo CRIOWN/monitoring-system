@@ -34,6 +34,7 @@ export const router = createRouter({
       component: () => import("./views/SettingsView.vue"),
       meta: { title: "系统设置", section: "工作空间" },
     },
+    { path: '/repairs', name: 'repairs', component: () => import('./views/RepairsView.vue'), meta: { title: '修复任务', section: '探索与分析' } },
     { path: "/:pathMatch(.*)*", redirect: "/overview" },
   ],
   scrollBehavior: () => ({ top: 0 }),

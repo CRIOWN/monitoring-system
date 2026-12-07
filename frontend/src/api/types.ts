@@ -52,6 +52,9 @@ export interface Report {
   truncated: boolean;
   queried_line_count: number;
   llm_skipped: boolean;
+  classification?: 'business' | 'defect' | 'infrastructure' | 'unknown';
+  classification_reason?: string;
+  repair_recommended?: boolean;
 }
 export interface AlertRecord {
   fingerprint: string;
@@ -60,7 +63,56 @@ export interface AlertRecord {
   title: string;
   report: Report | null;
   handled_at: string;
+  repair_task?: RepairTask | null;
 }
+
+export interface RepairProject {
+  project: string;
+  enabled: boolean;
+  repository: string;
+  base_branch: string;
+  credential_id: string;
+  agent_id: string;
+  services: string[];
+  test_commands: string[][];
+  allowed_paths: string[];
+  business_rules: string[];
+  commit_name: string;
+  commit_email: string;
+  timeout_seconds: number;
+  max_changed_files: number;
+}
+export interface RepairTask {
+  id: string;
+  project: string;
+  fingerprint: string;
+  title: string;
+  service: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+  base_sha: string;
+  commit_sha: string;
+  branch: string;
+  branch_url: string;
+  repository: string;
+  base_branch: string;
+  files: string[];
+  test_results: { command: string[]; exit_code: number; output: string }[];
+  error: string;
+  parent_id: string;
+  report: Report;
+  agent_output?: string;
+  agent_snapshot?: Partial<LocalAgent>;
+  commit_message?: string;
+}
+export interface GitCredential { id: string; name: string; username: string; repository: string; created_at: number; configured: boolean; projects?: string[] }
+export interface AgentProfile {
+  id: string; name: string; kind: 'codex' | 'cursor' | 'zcode' | 'claude' | 'opencode' | 'custom';
+  program: string; model: string; args: string[]; enabled: boolean;
+}
+export interface LocalAgent extends AgentProfile { version?: string; status?: string; checked_at?: number; last_error?: string; is_default?: boolean; revision: string }
+export interface RepairWorkerState { online: boolean; heartbeat_at: number | null }
 export interface LlmSettings {
   base_url: string;
   model: string;

@@ -74,6 +74,9 @@ class SqliteAlertStore:
         return [_row_to_record(row) for row in rows]
 
     def put(self, record) -> None:
+        self.put_with_repair(record)
+
+    def put_with_repair(self, record, enqueue=None) -> None:
         if not isinstance(record, AlertRecord):
             logger.warning("sqlite alert store ignored non-record fingerprint=%s", getattr(record, "fingerprint", ""))
             return
@@ -103,6 +106,8 @@ class SqliteAlertStore:
                 """,
                 (self._max_size,),
             )
+            if enqueue is not None:
+                enqueue(conn)
         logger.info("alert stored fingerprint=%s title=%s", record.fingerprint, record.title)
 
     def _connect(self) -> sqlite3.Connection:

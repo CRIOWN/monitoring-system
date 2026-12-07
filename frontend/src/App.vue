@@ -20,6 +20,7 @@ const nav = [
   { path: "/logs", name: "logs", label: "日志检索" },
   { path: "/analysis", name: "analysis", label: "AI 故障分析" },
   { path: "/alerts", name: "alerts", label: "告警记录" },
+  { path: "/repairs", name: "repairs", label: "修复任务" },
 ];
 function refresh() {
   workspace.refreshKey++;

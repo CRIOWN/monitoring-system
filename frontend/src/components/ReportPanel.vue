@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Report } from "../api/types";
 import AppIcon from "./AppIcon.vue";
+import { classificationLabel } from '../lib/repairs';
 defineProps<{ report: Report }>();
 const confidence = { low: "低置信度", medium: "中等置信度", high: "高置信度" };
 </script>
@@ -15,6 +16,7 @@ const confidence = { low: "低置信度", medium: "中等置信度", high: "高�
         >{{ confidence[report.confidence] }}</span
       >
     </div>
+    <div class="report-classification"><span class="badge" :class="report.classification === 'defect' ? 'badge-amber' : 'badge-neutral'">{{ classificationLabel(report.classification === 'unknown' && !report.classification_reason ? undefined : report.classification) }}</span><span v-if="report.repair_recommended" class="field-note">符合自动修复分类条件，是否入队取决于项目配置</span><p v-if="report.classification_reason">{{ report.classification_reason }}</p></div>
     <el-alert
       v-if="report.llm_skipped"
       title="没有可用于分析的日志，本次未调用模型。"

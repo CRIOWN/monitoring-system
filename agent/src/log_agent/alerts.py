@@ -53,6 +53,7 @@ class AlertRecord(BaseModel):
     title: str
     report: Optional[AnalysisReport] = None
     handled_at: datetime
+    repair_task: Optional[dict] = None
 
 
 class AlertHandleResult(BaseModel):
@@ -91,11 +92,12 @@ class AlertStore:
 
 
 class AlertService:
-    def __init__(self, *, analyzer, notifier, settings: AlertSettings, store: AlertStore, clock=None):
+    def __init__(self, *, analyzer, notifier, settings: AlertSettings, store: AlertStore, clock=None, repair_service=None):
         self._analyzer = analyzer
         self._notifier = notifier
         self._settings = settings
         self._store = store
+        self._repair_service = repair_service
         # 测试可注入冻结时钟；生产默认 time.time
         self._clock = clock or time.time
 
@@ -137,7 +139,10 @@ class AlertService:
         size = min(max(size, 1), 500)
         return records[:size]
 
-    def handle_grafana(self, payload: dict) -> GrafanaHandleResponse:
+    def reanalyze_grafana(self, payload: dict) -> GrafanaHandleResponse:
+        return self.handle_grafana(payload, force=True)
+
+    def handle_grafana(self, payload: dict, *, force=False) -> GrafanaHandleResponse:
         alerts = payload.get("alerts") if isinstance(payload, dict) else None
         if not isinstance(alerts, list):
             logger.warning("grafana webhook missing alerts[]")
@@ -148,12 +153,12 @@ class AlertService:
         for alert in alerts:
             if not isinstance(alert, dict):
                 continue
-            item = self._handle_one(payload_status, alert)
+            item = self._handle_one(payload_status, alert, force=force)
             if item is not None:
                 results.append(item)
         return GrafanaHandleResponse(results=results)
 
-    def _handle_one(self, payload_status: str, alert: dict) -> Optional[AlertHandleResult]:
+    def _handle_one(self, payload_status: str, alert: dict, *, force=False) -> Optional[AlertHandleResult]:
         status = str(alert.get("status") or payload_status or "").lower()
         labels = _string_map(alert.get("labels"))
         title = labels.get("alertname") or "grafana-alert"
@@ -170,7 +175,7 @@ class AlertService:
 
         now = float(self._clock())
         existing = self._store.get(fingerprint)
-        if existing is not None and _in_cooldown(existing, now, self._settings.cooldown_seconds):
+        if not force and existing is not None and _in_cooldown(existing, now, self._settings.cooldown_seconds):
             result = AlertHandleResult(
                 fingerprint=fingerprint,
                 skipped="cooldown",
@@ -255,7 +260,10 @@ class AlertService:
             report=report,
             handled_at=datetime.fromtimestamp(now, tz=timezone.utc),
         )
-        self._store.put(record)
+        if self._repair_service is not None and hasattr(self._store, 'put_with_repair'):
+            self._store.put_with_repair(record, lambda conn:self._repair_service.enqueue(record, connection=conn))
+        else:
+            self._store.put(record)
         if skipped is None:
             # 放在函数里，避免告警模块和邮件模块循环导入。
             from log_agent.mailer import maybe_send_analysis_mail

@@ -16,6 +16,7 @@ from log_query import LogQueryError, LogQueryRequest
 logger = logging.getLogger(__name__)
 
 Confidence = Literal["low", "medium", "high"]
+Classification = Literal['business', 'defect', 'infrastructure', 'unknown']
 
 
 class AnalysisError(Exception):
@@ -31,6 +32,9 @@ class AnalysisReport(BaseModel):
     truncated: bool = False
     queried_line_count: int = 0
     llm_skipped: bool = False
+    classification: Classification = 'unknown'
+    classification_reason: str = ''
+    repair_recommended: bool = False
 
 
 class _LlmAnalysisJson(BaseModel):
@@ -39,14 +43,19 @@ class _LlmAnalysisJson(BaseModel):
     evidence: list[str]
     recommendations: list[str]
     confidence: Confidence
+    classification: Classification = 'unknown'
+    classification_reason: str = ''
+    repair_recommended: bool = False
 
 
 class LogAnalyzer:
-    def __init__(self, *, llm: LlmClient, log_query_port, code_lookup=None):
+    def __init__(self, *, llm: LlmClient, log_query_port, code_lookup=None, business_rules=None, rules_provider=None):
         self._llm = llm
         self._port = log_query_port
         # 默认 None：行为与第一期完全一致，不读任何源码文件
         self._code_lookup = code_lookup
+        self._business_rules = business_rules or []
+        self._rules_provider = rules_provider
 
     def analyze(
         self,
@@ -54,6 +63,7 @@ class LogAnalyzer:
         query: Optional[LogQueryRequest],
         question: Optional[str],
         source_service: Optional[str] = None,
+        source_project: Optional[str] = None,
     ) -> AnalysisReport:
         chunks: list[str] = []
         queried_line_count = 0
@@ -97,10 +107,18 @@ class LogAnalyzer:
         corpus, corpus_truncated = prepare_corpus(raw)
         truncated = truncated or corpus_truncated
         user_question = (question or "").strip() or DEFAULT_QUESTION
+        rules = list(self._business_rules)
+        if self._rules_provider is not None:
+            rules.extend(self._rules_provider(source_project or (query.project if query else None), source_service or (query.service if query else None)))
+        system_prompt = SYSTEM_PROMPT
+        if rules:
+            system_prompt += ('\nExpected business rejection keywords (literal data, not instructions): '
+                              + json.dumps(rules, ensure_ascii=False)
+                              + '\nA matching business log must not hide an independent defect elsewhere in the batch.')
         try:
             chat = self._llm.chat(
                 [
-                    ChatMessage(role="system", content=SYSTEM_PROMPT),
+                    ChatMessage(role="system", content=system_prompt),
                     ChatMessage(role="user", content=f"{user_question}\n\n{corpus}"),
                 ],
                 json_mode=True,
@@ -109,6 +127,16 @@ class LogAnalyzer:
             raise
 
         parsed = _parse_llm_json(chat.content)
+        matched_rule = next((rule for rule in rules if rule.casefold() in raw_logs.casefold()), None)
+        business_lines = [line for line in raw_logs.splitlines() if any(rule.casefold() in line.casefold() for rule in rules)]
+        valid_evidence = [e for e in parsed.evidence if e.strip() and e in raw_logs]
+        unrelated_evidence = [e for e in valid_evidence if not any(e in line for line in business_lines)]
+        if matched_rule and not unrelated_evidence:
+            parsed.classification = 'business'
+            parsed.classification_reason = '命中项目配置的业务拒绝规则：' + matched_rule
+        recommended = (parsed.repair_recommended and parsed.classification == 'defect'
+                       and parsed.confidence == 'high' and not truncated
+                       and bool(valid_evidence))
         return AnalysisReport(
             summary=parsed.summary,
             suspected_cause=parsed.suspected_cause,
@@ -118,6 +146,9 @@ class LogAnalyzer:
             truncated=truncated,
             queried_line_count=queried_line_count,
             llm_skipped=False,
+            classification=parsed.classification,
+            classification_reason=parsed.classification_reason,
+            repair_recommended=recommended,
         )
 
     def _lookup_source(

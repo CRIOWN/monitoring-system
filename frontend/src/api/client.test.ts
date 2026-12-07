@@ -58,3 +58,8 @@ describe("HTTP 客户端", () => {
     await expect(request("/health")).rejects.toThrow("连接");
   });
 });
+// Credential deletion returns no JSON body.
+it('accepts a successful empty DELETE response', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+  await expect(request('/settings/git-credentials/test', { method: 'DELETE' })).resolves.toBeUndefined();
+});

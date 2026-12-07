@@ -11,10 +11,12 @@ import type {
   Overview,
   QueryResult,
   Report,
+  RepairProject, RepairTask, RepairWorkerState, GitCredential, AgentProfile, LocalAgent,
 } from "./types";
+import { managementToken } from './management';
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT";
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   timeout?: number;
@@ -34,16 +36,18 @@ export async function request<T = unknown>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeout || 30000);
   try {
+    const headers: Record<string, string> = {};
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    const token = managementToken();
+    if (token) headers['X-Management-Token'] = token;
     const response = await fetch(url, {
       method: options.method || "GET",
-      headers:
-        options.body === undefined
-          ? undefined
-          : { "Content-Type": "application/json" },
+      headers: Object.keys(headers).length ? headers : undefined,
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     });
+    if (response.status === 204 && response.ok) return undefined as T;
     const raw = await response.text();
     let payload: any;
     try {
@@ -83,6 +87,22 @@ export async function request<T = unknown>(
 }
 
 export const api = {
+  managementStatus: () => request<{ token_required: boolean }>('/management/status'),
+  credentials: () => request<{ items: GitCredential[] }>('/settings/git-credentials'),
+  createCredential: (body: { name: string; username: string; password: string; repository: string }) => request<GitCredential>('/settings/git-credentials', { method: 'POST', body }),
+  deleteCredential: (id: string) => request<void>('/settings/git-credentials/' + encodeURIComponent(id), { method: 'DELETE' }),
+  localAgents: () => request<{ items: LocalAgent[]; default_id: string }>('/settings/local-agents'),
+  saveAgent: (body: AgentProfile) => request<LocalAgent>('/settings/local-agents', { method: 'POST', body }),
+  discoverAgents: () => request<{ items: LocalAgent[] }>('/settings/local-agents/discover', { method: 'POST' }),
+  agentAction: (id: string, action: 'check' | 'smoke' | 'default') => request<LocalAgent>('/settings/local-agents/' + encodeURIComponent(id) + '/' + action, { method: 'POST', timeout: action === 'smoke' ? 140000 : 30000 }),
+  deleteAgent: (id: string) => request<void>('/settings/local-agents/' + encodeURIComponent(id), { method: 'DELETE' }),
+  repairProjects: () => request<{ items: RepairProject[]; worker: RepairWorkerState }>('/settings/repairs'),
+  saveRepairProject: (body: RepairProject) => request<RepairProject>('/settings/repairs', { method: 'PUT', body }),
+  checkRepairProject: (body: RepairProject) => request<{ ok: boolean; message: string; base_sha: string }>('/settings/repairs/check', { method: 'POST', body, timeout: 15000 }),
+  repairs: (query: Record<string, string | undefined>) => request<{ items: RepairTask[]; worker: RepairWorkerState }>('/repairs', { query }),
+  repair: (id: string) => request<RepairTask>('/repairs/' + encodeURIComponent(id)),
+  repairAction: (id: string, action: 'retry' | 'cancel') => request<RepairTask>('/repairs/' + encodeURIComponent(id) + '/' + action, { method: 'POST' }),
+  reanalyzeAlert: (fingerprint: string) => request('/alerts/' + encodeURIComponent(fingerprint) + '/reanalyze', { method: 'POST', timeout: 310000 }),
   health: () => request<{ status: string }>("/health", { timeout: 8000 }),
   overview: (window = "15m") =>
     request<Overview>("/projects/overview", { query: { window } }),

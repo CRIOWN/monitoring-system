@@ -60,6 +60,7 @@ const icons: Record<string, unknown> = {
   view: View,
   filter: Filter,
   link: Link,
+  repairs: Connection,
 };
 const icon = computed(() => icons[props.name] || Document);
 </script>

@@ -8,12 +8,18 @@ import type { CodeSettings, LlmSettings, MailItem } from "../api/types";
 import AppIcon from "../components/AppIcon.vue";
 import FeedbackState from "../components/FeedbackState.vue";
 import GrafanaSettingsPanel from "../components/GrafanaSettingsPanel.vue";
+import RepairSettingsPanel from "../components/RepairSettingsPanel.vue";
+import GitCredentialsPanel from '../components/GitCredentialsPanel.vue';
+import LocalAgentsPanel from '../components/LocalAgentsPanel.vue';
+import ManagementAccess from '../components/ManagementAccess.vue';
 const grafanaDirty = ref(false);
+const repairDirty = ref(false);
+const credentialsDirty = ref(false), agentsDirty = ref(false), managementRevision = ref(0);
 const route = useRoute(),
   router = useRouter();
 const tab = computed({
   get: () =>
-    ["llm", "code", "mail", "grafana"].includes(String(route.query.tab))
+    ["llm", "code", "mail", "grafana", "repair", "credentials", "agents"].includes(String(route.query.tab))
       ? String(route.query.tab)
       : "llm",
   set: (value) => {
@@ -38,7 +44,7 @@ const snapshot = (key: string) =>
   JSON.stringify(key === "llm" ? llm : key === "code" ? code : mail.value);
 const dirty = computed(
   () =>
-    grafanaDirty.value ||
+    grafanaDirty.value || repairDirty.value || credentialsDirty.value || agentsDirty.value ||
     (["llm", "code", "mail"] as const).some(
       (key) => loaded[key] && snapshot(key) !== baseline[key],
     ),
@@ -224,6 +230,7 @@ async function saveMail() {
       ><AppIcon name="settings" :size="15" />配置中心</span
     >
   </div>
+  <ManagementAccess />
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="设置分类">
       <button
@@ -252,6 +259,9 @@ async function saveMail() {
             label: '通知邮箱',
             sub: '按项目配置报告收件人',
           },
+          { value: 'repair', icon: 'connection', label: '自动修复', sub: 'Git 仓库、分支与验证' },
+          { value: 'credentials', icon: 'folder', label: 'Git 凭据', sub: '私有仓库登录与加密保存' },
+          { value: 'agents', icon: 'analysis', label: '本地 Agent', sub: '执行器管理与可用性检查' },
         ]"
         :key="item.value"
         :class="{ active: tab === item.value }"
@@ -267,6 +277,9 @@ async function saveMail() {
         <p>保存后，新的配置会在下一次查询或分析时生效。</p>
       </div>
     </nav>
+    <RepairSettingsPanel v-show="tab === 'repair'" :management-revision="managementRevision" @dirty="repairDirty = $event" />
+    <GitCredentialsPanel v-show="tab === 'credentials'" @dirty="credentialsDirty = $event" @changed="managementRevision++" />
+    <LocalAgentsPanel v-show="tab === 'agents'" @dirty="agentsDirty = $event" @changed="managementRevision++" />
     <section v-if="tab === 'llm'" class="panel settings-panel">
       <div class="panel-heading">
         <div>

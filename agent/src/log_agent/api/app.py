@@ -37,6 +37,11 @@ from log_query.timeutil import parse_time_to_ns
 from log_query.labels import build_project_labels
 from log_query.loki import LokiLogQueryAdapter
 from log_query.overview import ALLOWED_WINDOWS, build_project_overview
+from log_agent.repair.api import router as repair_router
+from log_agent.repair.service import RepairService, public_task
+from log_agent.repair.store import RepairStore
+from log_agent.api.management import ManagementGuard
+from log_agent.repair.management_api import management_router
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +64,8 @@ def create_app(
 ) -> FastAPI:
     """测试可注入 port / llm / notifier；生产环境从环境变量惰性创建。"""
     app = FastAPI(title="monitoring-system log agent", version="0.2.0")
+    app.add_middleware(ManagementGuard)
+    app.include_router(management_router())
     app.state.connection_lock = RLock()
     app.state.log_query_port = log_query_port
     app.state.llm_client = llm_client
@@ -75,6 +82,10 @@ def create_app(
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.get('/api/management/status')
+    def management_status():
+        return {'token_required':bool(os.environ.get('MANAGEMENT_TOKEN',''))}
 
     @app.post("/api/logs/query")
     def query_logs(body: LogQueryRequest):
@@ -105,12 +116,14 @@ def create_app(
             llm=_resolve_llm_client(app),
             log_query_port=_resolve_log_query_port(app) if query_loki else None,
             code_lookup=_resolve_code_lookup(app),
+            rules_provider=RepairService().rules,
         )
         query = body if query_loki else None
         try:
             report = analyzer.analyze(
                 log_text=pasted or None, query=query, question=body.question,
                 source_service=body.service,
+                source_project=body.project,
             )
         except LogQueryError as exc:
             logger.warning("analyze log query failed: %s", exc)
@@ -268,6 +281,12 @@ def create_app(
         except LogQueryError as exc:
             logger.warning("list alerts bad time: %s", exc)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        tasks = RepairStore().list_tasks(project or '', limit=200)
+        latest = {}
+        for task in tasks:
+            latest.setdefault((task['project'], task['fingerprint']), public_task(task))
+        for record in records:
+            record.repair_task = latest.get((record.labels.get('project',''), record.fingerprint))
         return {"items": records}
 
     @app.post("/api/alerts/grafana")
@@ -290,8 +309,20 @@ def create_app(
         record = _resolve_alert_service(app, read_only=True).get_record(fingerprint)
         if record is None:
             raise HTTPException(status_code=404, detail="alert fingerprint not found")
+        tasks = RepairStore().list_tasks(record.labels.get('project',''), fingerprint, 1)
+        record.repair_task = public_task(tasks[0]) if tasks else None
         return record
 
+    def reanalyze_alert(fingerprint):
+        service = _resolve_alert_service(app)
+        record = service.get_record(fingerprint)
+        if record is None:
+            raise HTTPException(404, '告警不存在')
+        payload = {'status':'firing','alerts':[{'status':'firing','fingerprint':fingerprint,
+                   'labels':record.labels, 'startsAt':record.handled_at.isoformat()}]}
+        return service.reanalyze_grafana(payload)
+
+    app.include_router(repair_router(reanalyze_alert))
     return app
 
 
@@ -394,10 +425,12 @@ def _resolve_alert_service_locked(app: FastAPI, *, read_only: bool = False) -> A
             llm=_resolve_llm_client(app),
             log_query_port=_resolve_log_query_port(app),
             code_lookup=_resolve_code_lookup(app),
+            rules_provider=RepairService().rules,
         ),
         notifier=notifier,
         settings=settings,
         store=_open_alert_store(settings),
+        repair_service=RepairService(),
     )
     app.state.alert_service = service
     return service

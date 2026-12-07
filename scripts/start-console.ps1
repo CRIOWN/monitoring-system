@@ -1,7 +1,8 @@
-param(
+﻿param(
     [int]$ApiPort = 8088,
     [int]$FrontendPort = 5173,
     [string]$LokiUrl = 'http://127.0.0.1:3100',
+    [string]$GrafanaUrl = '',
     [switch]$NoBrowser
 )
 $ErrorActionPreference = 'Stop'
@@ -15,7 +16,7 @@ $runtimeRoot = Join-Path $projectRoot 'data'
 New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
 foreach ($envPath in @((Join-Path $projectRoot '.env'), (Join-Path $agentRoot '.env'))) {
     if (Test-Path -LiteralPath $envPath) {
-        Get-Content -LiteralPath $envPath | ForEach-Object {
+        Get-Content -LiteralPath $envPath -Encoding UTF8 | ForEach-Object {
             if ($_ -match '^\s*#' -or $_ -notmatch '=') { return }
             $key, $value = $_.Split('=', 2)
             Set-Item -Path "Env:$($key.Trim())" -Value $value.Trim().Trim('"').Trim("'")
@@ -23,6 +24,7 @@ foreach ($envPath in @((Join-Path $projectRoot '.env'), (Join-Path $agentRoot '.
     }
 }
 $env:LOKI_URL = $LokiUrl.TrimEnd('/')
+if ($GrafanaUrl) { $env:GRAFANA_URL = $GrafanaUrl.TrimEnd('/') }
 $env:AGENT_PROXY_TARGET = "http://127.0.0.1:$ApiPort"
 $env:PYTHONUNBUFFERED = '1'
 

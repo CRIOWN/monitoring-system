@@ -36,13 +36,13 @@ def test_file_overrides_env_and_hides_key(tmp_path, monkeypatch):
             base_url="https://file.example/v1",
             model="file-model",
             timeout_seconds=30,
-            api_key="test-file-placeholder",
+            api_key="file-key",
         )
     )
     config = resolve_config()
     assert config.base_url == "https://file.example/v1"
     assert config.model == "file-model"
-    assert config.api_key == "test-file-placeholder"
+    assert config.api_key == "file-key"
     assert config.timeout_seconds == 30
     assert view["source"] == "file"
     assert view["api_key_set"] is True
@@ -52,15 +52,15 @@ def test_file_overrides_env_and_hides_key(tmp_path, monkeypatch):
 def test_blank_key_keeps_the_saved_one(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     save_settings(
-        LlmSettingsUpdate(base_url="https://file.example/v1", model="file-model", api_key="test-file-placeholder")
+        LlmSettingsUpdate(base_url="https://file.example/v1", model="file-model", api_key="file-key")
     )
     save_settings(
         LlmSettingsUpdate(base_url="https://file.example/v1", model="other-model", api_key="")
     )
-    assert resolve_config().api_key == "test-file-placeholder"
+    assert resolve_config().api_key == "file-key"
     assert resolve_config().model == "other-model"
     stored = json.loads((tmp_path / "llm.json").read_text(encoding="utf-8"))
-    assert stored["api_key"] == "test-file-placeholder"
+    assert stored["api_key"] == "file-key"
 
 
 def test_blank_key_without_any_key_is_rejected(tmp_path, monkeypatch):

@@ -10,6 +10,8 @@ import { workspace } from "../state";
 import AppIcon from "../components/AppIcon.vue";
 import ReportPanel from "../components/ReportPanel.vue";
 import FeedbackState from "../components/FeedbackState.vue";
+import { classificationLabel, repairLabel } from '../lib/repairs';
+const reanalyzing = ref(false);
 const route = useRoute(),
   router = useRouter();
 const records = ref<AlertRecord[]>([]),
@@ -113,6 +115,16 @@ function viewLogs(record: AlertRecord) {
   } catch (error) {
     ElMessage.error((error as Error).message);
   }
+}
+async function reanalyze(record: AlertRecord) {
+  reanalyzing.value = true;
+  try {
+    await api.reanalyzeAlert(record.fingerprint);
+    detail.value = await api.alert(record.fingerprint);
+    await load();
+    ElMessage.success('已重新分析并更新修复分类。');
+  } catch (e) { ElMessage.error((e as Error).message); }
+  finally { reanalyzing.value = false; }
 }
 </script>
 <template>
@@ -232,6 +244,8 @@ function viewLogs(record: AlertRecord) {
             >{{ status(row) }}</span
           ></template
         ></el-table-column
+      ><el-table-column label="错误分类" min-width="125"><template #default="{ row }"><span class="badge" :class="row.report?.classification === 'defect' ? 'badge-amber' : 'badge-neutral'">{{ classificationLabel(row.report?.classification === 'unknown' && !row.report?.classification_reason ? undefined : row.report?.classification) }}</span></template></el-table-column
+      ><el-table-column label="修复进度" min-width="120"><template #default="{ row }"><span>{{ row.repair_task ? repairLabel(row.repair_task.status) : '—' }}</span></template></el-table-column
       ><el-table-column label="记录时间" width="160"
         ><template #default="{ row }"
           ><span class="mono timestamp">{{
@@ -273,6 +287,8 @@ function viewLogs(record: AlertRecord) {
         description="恢复通知、冷却期或证据不足等情况可能跳过分析，详见处理结果。"
       />
       <div class="drawer-actions">
+        <el-button v-if="detail.repair_task" @click="router.push({ path: '/repairs', query: { project: detail.labels.project, task: detail.repair_task.id } })">{{ repairLabel(detail.repair_task.status) }} · 查看修复任务</el-button>
+        <el-button :loading="reanalyzing" @click="reanalyze(detail)">重新分析与分类</el-button>
         <el-button
           type="primary"
           :disabled="!(detail.labels.project || project)"
