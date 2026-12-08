@@ -1,10 +1,23 @@
-# Monitoring System · 日志观测台
+# 自优化监控平台
 
-集中日志检索、异常告警与 AI 辅助排障工作台。前端采用 Vue 3 + TypeScript + Element Plus，后端采用 FastAPI；Grafana、Loki、Alloy 和 Prometheus 组成日志采集与观测服务。
+平台把日志观测、故障研判和代码修复收成一条可审计的闭环。准入容器的标准输出进入 Loki；Grafana 告警触发取证；模型只解释已经取回的证据；高置信度代码缺陷交给本机编码 Agent，在隔离仓库里跑完必需测试，并核对远端提交之后，才推送新建的 `bugfix` 分支。
 
-适合在可信内网或 VPN 中，自托管多台 Docker 服务器的应用日志。日志检索不依赖模型；AI 分析和邮件通知可按需启用。
+部署形态是可信内网中的自托管系统。操作台使用 Vue 3、TypeScript 与 Element Plus，接口使用 FastAPI；Grafana、Loki、Alloy 与 Prometheus 负责采集、存储和平台自身监控。日志检索不经过模型。分析、邮件和自动修复按项目单独启用。
 
-## 功能介绍
+| | |
+| --- | --- |
+| 作者 | criown |
+| 仓库 | [GitHub](https://github.com/CRIOWN/monitoring-system) · [Gitee](https://gitee.com/CRI0WN/monitoring-system) |
+| 许可 | [MIT License](LICENSE) |
+
+## 运行原则
+
+- **证据先于结论。** 查询、告警取证和分析都锚定原始日志。模型不改写 Loki 的返回；没有日志证据时不发送分析邮件。
+- **修复默认关闭。** 启用前必须配齐仓库、基准分支、允许修改的路径和测试命令。测试失败、越界修改，或远端同名分支已经存在时，任务停止，不覆盖已有分支。
+- **密钥留在部署边界。** 模型密钥和 Git 凭据创建后不回显。Git 密码只经一次性认证通道交给 Git，不写入仓库 URL、Git 配置或测试进程。
+- **采集显式准入。** 只有打上采集标签，或列入额外容器名单的容器标准输出会进入中心。只写在容器内部文件里的日志不会被自动采集。
+
+## 能力一览
 
 | 功能 | 说明 |
 | --- | --- |
@@ -45,7 +58,7 @@ flowchart LR
     Prometheus[Prometheus] --> Alloy
 ```
 
-前端不直接连接 Loki、模型服务或数据库。开发环境使用 Vite 代理，生产环境使用 Nginx 转发 `/api`。
+浏览器只到达操作台，操作台只到达 FastAPI。Loki、模型、数据库和 SMTP 都由 API 进程连接。开发环境使用 Vite 代理 `/api`，生产环境使用 Nginx 转发。修复不占用请求线程：Worker 从 SQLite 原子领取任务，在独立 clone 中调用已经选定的本地 Agent。
 
 ## 环境要求与端口
 
@@ -88,6 +101,7 @@ Loki、API 和 Prometheus 不应直接暴露到公网。公开源码不代表应
 
 ```powershell
 git clone https://github.com/CRIOWN/monitoring-system.git
+# 或：git clone https://gitee.com/CRI0WN/monitoring-system.git
 cd monitoring-system
 Copy-Item .env.example .env
 ```
@@ -461,8 +475,10 @@ cd agent
 
 请阅读 [隐私说明](docs/PRIVACY.md) 和 [安全说明](SECURITY.md)。运行目录、真实 `.env`、密钥、数据库、日志和本机编辑器配置不纳入发布。启用模型分析后，选定日志和可选源码片段会发送到所配置的模型服务；配置邮件后，报告会发送给指定收件人。
 
-## 目录与许可证
+## 目录、作者与许可证
 
-`frontend/` 为独立前端；`agent/` 为 Python API 与日志分析；`alloy/`、`loki/`、`grafana/`、`prometheus/` 为采集服务配置；`scripts/` 为本地启动与验证脚本。
+`frontend/` 为操作台；`agent/` 为 API、日志分析和修复 Worker；`alloy/`、`loki/`、`grafana/`、`prometheus/` 为采集与观测配置；`scripts/` 为启动和验证脚本。
+
+作者为 **criown**。同一份代码发布在 [GitHub](https://github.com/CRIOWN/monitoring-system) 和 [Gitee](https://gitee.com/CRI0WN/monitoring-system)。
 
 本项目采用 [MIT License](LICENSE)。第三方组件及容器镜像保留各自许可证；发布本项目不改变 Grafana、Loki 等上游项目的许可证。界面交互参考 [OpenObserve](https://openobserve.ai/docs/user-guide/data-exploration/logs/)、[SigNoz](https://signoz.io/docs/userguide/logs_query_builder/) 和 [Grafana Explore](https://grafana.com/docs/grafana/latest/visualizations/explore/logs-integration/)，未移植这些平台的源码。
